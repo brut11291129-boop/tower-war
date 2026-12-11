@@ -44,18 +44,23 @@ export function createGame(level, opts = {}) {
   const owners = [...new Set(towers.map(t => t.owner).filter(o => o !== 'n'))];
   const bonus = {};
   for (const o of [...owners, 'n']) bonus[o] = { ...defaultBonus(), ...(opts.bonus?.[o] || {}) };
-  return {
+  const s = {
     time: 0, towers, roads, squads: [], nextId: 1, events: [], result: null,
     player: 'p', owners, bonus, lost: 0, // lost: own towers taken by anyone (M10: the third star)
     night: !!level.night, // M15: fog of war for everybody
     weather: level.weather || null, // M17 'snow', M18 'drought', M20 'storm', or none
     // M19: a volcano at the edge of the field: `next` is when it rumbles and marks its targets, `mark` the stones in flight
     volcano: level.volcano ? { x: level.volcano.x, z: level.volcano.z, next: TUNE.volcanoEvery - TUNE.volcanoWarn, mark: null } : null,
-    cloud: null, boltNext: TUNE.stormEvery - TUNE.stormWarn, // M20: the thundercloud over a squad and when the next one gathers
+    // M20: the thundercloud over a squad, when the next one gathers (hidden: the gap is random) and the last bolt (seen by all)
+    cloud: null, boltNext: TUNE.stormEvery - TUNE.stormWarn, boltLast: 0,
     moon: !!level.moon, // M21: the blood moon rises for the last moonLen seconds of every moonEvery
     seed: [...String(level.id ?? 'map')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7), // M19/M20: the field's dice
   };
+  if (s.weather === 'storm') s.boltNext = boltGap(s) - TUNE.stormWarn;
+  return s;
 }
+// M20: the gap before the next bolt: stormEvery × (1 ± stormJitter), thrown on the field's dice
+const boltGap = s => TUNE.stormEvery * (1 + TUNE.stormJitter * (2 * roll(s) - 1));
 
 // M19/M20: the volcano and the storm throw the game's own seeded dice, so the same map plays out the same way
 export function roll(s) {
@@ -499,7 +504,7 @@ function volcano(s) {
   }
 }
 
-// M20: every stormEvery seconds a thundercloud gathers over a random squad on the move with at least 2 in it (preset B:
+// M20: about every stormEvery seconds (± stormJitter, nobody knows when exactly) a thundercloud gathers over a random squad on the move with at least 2 in it (preset B:
 // the biggest one) and follows it; stormWarn seconds later the bolt kills stormHit of it, rounded up. A squad that got
 // home or was wiped out meanwhile leaves the bolt to the ground; with nobody on the roads it strikes a road anyway.
 function storm(s) {
@@ -528,7 +533,8 @@ function storm(s) {
     killed = before - total(q.units);
   }
   s.events.push({ type: 'bolt', x: c.x, z: c.z, killed, squad: q ? q.id : null, owner: q ? q.owner : null });
-  s.boltNext = c.at + TUNE.stormEvery - TUNE.stormWarn; s.cloud = null;
+  s.boltLast = c.at; s.cloud = null;
+  s.boltNext = c.at + boltGap(s) - TUNE.stormWarn;
 }
 
 // M10: the three stars of a level, each a goal the player sees during the fight.

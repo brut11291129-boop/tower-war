@@ -1,8 +1,8 @@
 // Feel parameters. Gyms change them live from a panel, so the code reads TUNE on every use and never
 // copies a value at start. RANGE: [min, max, step] for the gym's sliders.
 export const TUNE = {
-  sendShare: 0.5,   // M01: share of the garrison one swipe sends (rounded down, at least 1)
-  speed: 2,         // M01: squad speed, cells per second
+  sendShare: 0.5,  // M01: share of the garrison one swipe sends (rounded down, at least 1)
+  speed: 1,         // M01: squad speed, cells per second (2026-12-11 user: 2 → 1, «юниты идут слишком быстро»)
   swipeStart: 0.35, // M01: finger travel (cells) before a press becomes a swipe
   swipeAngle: 50,   // M01: max angle (°) between the swipe and a road when no tower is under the finger
   growth: 1,        // M02: growth speed multiplier over the TICK table in core.js (2 = twice as fast)
@@ -18,7 +18,7 @@ export const TUNE = {
   elfTowers: 0,     // M07: 1 = arrows also hit enemy towers (gym preset B, as before M07); 0 = towers stand behind walls
   fortRange: 2,     // watchtower range at level 1, cells
   fortStep: 1,      // + range per tower level: 2 / 3 / 4 (user's pick, preset B; preset A 0.5: 2 / 2.5 / 3)
-  parScale: 1,      // M10: × every level's par time (the time star): below 1 stricter, above 1 softer
+  parScale: 1,      // M10 (2026-12-11: every par re-measured at speed 1 on the cut campaign — levelgen.mjs pars): × every level's par time (the time star): below 1 stricter, above 1 softer
   starLosses: 1,    // M10: own towers the player may lose and still get the third star on a map of up to 9 towers
                     // (before M10: 0); +1 from 10 towers, +1 from 14 (core.js lossesOf, holism check: 3 on 16 towers)
   starHud: 1,       // M10: 1 = the stars are on screen during the fight; 0 = only on the result screen (gym preset B)
@@ -41,8 +41,9 @@ export const TUNE = {
   volcanoReach: 0,  // M19: cells from the crater the stones reach; 0 — any tower on the map (the user: «по всей карте»)
   volcanoStones: 2, // M19: at most this many stones per eruption (1..this, the dice decide)
   volcanoLeft: 1,   // M19: the garrison a stone leaves (the user: «опуская её до 1 единицы»)
-  stormEvery: 15,   // M20: seconds between lightning strikes
-  stormWarn: 2,     // M20: seconds the cloud darkens over a squad before the bolt
+  stormEvery: 7.5,  // M20: mean seconds between lightning strikes (2026-12-11 user: 15 → «от 6 до 9 секунд»)
+  stormJitter: 0.2, // M20: each gap is stormEvery × (1 ± this) = 6..9 s, the dice decide (the user: «немножко случайностью»)
+  stormWarn: 1,     // M20: seconds the cloud darkens over a squad before the bolt (2026-12-11 user: 2 → 1, «ускорь в 2 раза»)
   stormHit: 0.5,    // M20: share of the squad a bolt kills (rounded up)
   stormBig: 0,      // M20: 1 = the bolt picks the biggest squad on the move (gym preset B); 0 = a random one
   aiStorm: 1,       // M20: 1 = the normal and hard AIs read the sky: strike between the bolts, count a squad under the cloud as halved
@@ -51,12 +52,16 @@ export const TUNE = {
   moonAtk: 1.5,     // M21: everybody's blow × this under the blood moon
 };
 
+// How every campaign map starts (levels.js prepare, decision 73): the field stretched over the board, one tower a
+// side with `units` warriors, neutrals × neutralMul (at least neutralMin), the bigShare biggest of them big[0]..big[1] HP
+export const START = { units: 20, neutralMul: 2.5, neutralMin: 6, bigShare: 0.35, big: [15, 20], box: { x: [1.35, 7.65], z: [-0.4, 16.4] } };
+
 // title screen: bots fight on one of these maps behind the menu, a new map after a result or after maxTime seconds
 export const ATTRACT = { maps: ['1-4', '2-2', '4-2', '6-2'], ai: 'normal', maxTime: 100, next: 3 };
 
 export const RANGE = {
   sendShare: [0.25, 1, 0.05],
-  speed: [1, 4, 0.1],
+  speed: [0.5, 4, 0.1],
   swipeStart: [0.1, 1, 0.05],
   swipeAngle: [20, 80, 1],
   growth: [0.5, 2, 0.05],
@@ -95,6 +100,7 @@ export const RANGE = {
   volcanoStones: [1, 4, 1],
   volcanoLeft: [0, 5, 1],
   stormEvery: [5, 40, 1],
+  stormJitter: [0, 0.9, 0.05],
   stormWarn: [0, 5, 0.5],
   stormHit: [0.1, 1, 0.05],
   stormBig: [0, 1, 1],

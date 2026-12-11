@@ -9,6 +9,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 export const POST = {
   bloom: 0.6, bloomRadius: 0.55, bloomThreshold: 0.85, // threshold in linear light: only windows and fire pass
   tilt: 3.5, tiltBand: 0.2, tiltFocus: 0.52,          // blur px at the edge, sharp band half-height, band centre (uv.y)
+  tiltBandTall: 0.43,                                  // an upright phone: the island fills the height, only the rim blurs
   vignette: 0.38,
 };
 
@@ -82,6 +83,8 @@ export class Post {
     const W = w * pr, H = h * pr;
     this.tiltH.uniforms.uStep.value.set(1 / W, 0);
     this.tiltV.uniforms.uStep.value.set(0, 1 / H);
+    const band = w / h < 0.75 ? POST.tiltBandTall : POST.tiltBand;
+    this.tiltH.uniforms.uBand.value = this.tiltV.uniforms.uBand.value = band;
   }
   // heat, gloom, blood: 0..1 each; the pass is skipped while all are near zero
   weather(time, heat, gloom, blood) {

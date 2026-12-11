@@ -2,7 +2,7 @@
 // feed the front) and plays the best one. Predictions use the real battle rules from core.js.
 import {
   PRODUCES, TICK, CAP, total, cloneUnits, emptyUnits, takeUnits, battle, bonusOf,
-  send, upgrade, upgradeCost, otherEnd, travelTime, squadSpeed, TYPES, sees, squadPos, atkMul, cut,
+  send, upgrade, upgradeCost, otherEnd, travelTime, squadSpeed, TYPES, sees, squadPos, atkMul, cut, route,
 } from './core.js';
 import { TUNE } from './data/tuning.js';
 
@@ -32,7 +32,8 @@ const unitsOf = (s, ai, q) => (skyOn(s, ai) && doomedSquad(s, q) ? hurt(q.units)
 function boltOdds(s, u, time, parts = 1) {
   if (total(u) / parts < 2) return 0;
   const W = TUNE.stormWarn, E = TUNE.stormEvery;
-  let g = s.cloud ? s.cloud.at + E - W : s.boltNext, miss = 1;
+  // the AI sees what the player sees: the last bolt, not the hidden dice; it expects the next cloud a mean gap later
+  let g = Math.max(s.time, (s.cloud ? s.cloud.at : s.boltLast) + E - W), miss = 1;
   for (let i = 0; i < 8 && g + W < s.time + time; i++, g += E) { // every cloud that gathers while it walks
     const rivals = s.squads.filter(q => total(q.units) >= 2 && eta(s, q) > g - s.time);
     const p = TUNE.stormBig ? (rivals.every(q => total(q.units) <= total(u) / parts) ? 1 : 0) : parts / (rivals.length + parts);
@@ -119,7 +120,7 @@ function predict(s, ai, units, owner, t, time, noisy) {
   for (const k of TYPES) def[k] = Math.ceil(def[k] * m);
   const mul = k => atkMul(s, k); // M18/M21: the weather as it is now
   const A = { units: cloneUnits(units), carry: 0, hpMul: 1, bonus: bonusOf(s, owner), mul };
-  const D = { units: def, carry: t.carry, hpMul: bonusOf(s, t.owner).towerHp, bonus: bonusOf(s, t.owner), mul };
+  const D = { units: def, carry: t.carry, hpMul: bonusOf(s, t.owner).towerHp,bonus: bonusOf(s, t.owner), mul };
   battle(A, D);
   return total(D.units) ? 0 : total(A.units);
 }
@@ -138,17 +139,20 @@ function halfOf(t, swipes = 1) {
 const cost = u => Math.min(total(u), 30) * 0.15;
 const roadBetween = (s, a, b) => s.towers[a].roads.find(r => otherEnd(s.roads[r], a) === b);
 
-// penalty if, after sending `u` out of `src`, an enemy neighbour could take src with half its garrison
+// penalty if, after sending `u` out of `src`, an enemy tower that has a way to src (a neighbour, or one marching through
+// its own towers — a rush from afar) could take it with half its garrison. The last tower costs the game, so more.
 function exposure(s, ai, src, u, target) {
   const rest = cloneUnits(src.units);
   for (const k of TYPES) rest[k] -= u[k];
   const after = { ...src, units: rest };
+  const last = s.towers.filter(t => t.owner === ai.owner).length === 1;
   let pen = 0;
-  for (const r of src.roads) {
-    const o = s.towers[otherEnd(s.roads[r], src.id)];
+  for (const o of s.towers) {
     if (o.id === target || o.owner === ai.owner || o.owner === 'n' || total(o.units) < 2) continue;
-    const u2 = halfOf(o, 2);
-    if (predict(s, { ...ai, d: { ...ai.d, margin: 1 } }, u2, o.owner, after, travelTime(s, r, o.owner, u2), false) > 0) pen = 9;
+    const u2 = halfOf(o, 2), path = route(s, o.id, src.id, o.owner, u2);
+    if (!path) continue;
+    const time = path.reduce((a, r) => a + travelTime(s, r, o.owner, u2), 0);
+    if (predict(s, { ...ai, d: { ...ai.d, margin: 1 } }, u2, o.owner, after, time, false) > 0) pen = Math.max(pen, last ? 20 : 9);
   }
   return pen;
 }
@@ -169,6 +173,16 @@ function collect(s, ai, moves) {
     queue = next;
   }
   const threat = id => s.squads.filter(q => q.to === id && q.owner !== me);
+  // may t send u out and still hold against everybody marching at it? (a trickle of 1-unit squads must not freeze
+  // a tower: that let a rush leave its own towers empty with no punishment)
+  const holds = (t, u) => {
+    const th = threat(t.id);
+    if (!th.length) return true;
+    const inc = emptyUnits(), rest = cloneUnits(t.units); let soon = Infinity;
+    for (const q of th) { const v = unitsOf(s, ai, q); for (const k of TYPES) inc[k] += v[k]; soon = Math.min(soon, eta(s, q)); }
+    for (const k of TYPES) rest[k] -= u[k];
+    return predict(s, { ...ai, d: { ...ai.d, margin: 1 } }, inc, th[0].owner, { ...t, units: grown({ ...t, units: rest }, soon) }, 0, false) === 0;
+  };
 
   // attacks: every non-own neighbour of my towers
   const targets = new Set();
@@ -178,7 +192,7 @@ function collect(s, ai, moves) {
   }
   for (const tid of targets) {
     const t = s.towers[tid];
-    const sources = mine.filter(m => roadBetween(s, m.id, tid) !== undefined && total(m.units) >= 2 && !threat(m.id).length);
+    const sources = mine.filter(m => roadBetween(s, m.id, tid) !== undefined && total(m.units) >= 2 && holds(m, halfOf(m)));
     if (!sources.length) continue;
     // my squads already on their way there count toward the attack
     const pending = emptyUnits(); let pendT = 0;
@@ -196,10 +210,12 @@ function collect(s, ai, moves) {
     if (t.build && t.owner !== 'n') value += 3 * Math.min(1, ai.d.aggro); // M04: taking it now burns the units paid for the level
     // M20: the price of the bolt for a strike of u in `parts` squads that walks `time`: one that would still win after
     // it costs the bodies it may lose; one that would fail costs twice its value times the chance, so it waits
+    // A road longer than the shortest gap between bolts never fits between two of them: waiting gains nothing, so it goes
+    // (2026-12-11, bolts every 6..9 s: the bots waited for a window that never came and froze the map)
     const sky = (u, time, parts = 1) => {
       if (!skyOn(s, ai)) return 0;
-      const p = boltOdds(s, u, time + stormTime(t), parts);
-      if (!p) return 0;
+      const walk = time + stormTime(t), p = boltOdds(s, u, walk, parts);
+      if (!p || walk + TUNE.stormWarn >= TUNE.stormEvery * (1 - TUNE.stormJitter)) return 0;
       return predict(s, ai, plus(hurt(u, parts)), me, t, time, false) > 0 ? p * Math.ceil(total(u) / parts * TUNE.stormHit) * 0.15 : p * value * 2;
     };
     // a full tower may strike with three swipes: it does not grow anyway (M02), so waiting gains nothing.
@@ -208,12 +224,13 @@ function collect(s, ai, moves) {
       if (swipes === 2 && total(src.units) < 8) continue;
       if (swipes === 3 && (!ai.d.combine || total(src.units) < CAP[src.lvl - 1])) continue;
       const u = halfOf(src, swipes), r = roadBetween(s, src.id, tid), time = travelTime(s, r, me, u);
+      if (swipes > 1 && !holds(src, u)) continue;
       const left = predict(s, ai, plus(u), me, t, time, true);
       if (left > 0) moves.push({ score: value - cost(u) - swipes - exposure(s, ai, src, u, tid) - sky(u, time, swipes), acts: Array(swipes).fill(['send', src.id, r]) });
     }
     if (ai.d.combine && sources.length > 1) {
       const u = emptyUnits(); let time = 0;
-      const swipesOf = src => total(src.units) >= CAP[src.lvl - 1] ? 2 : 1; // full towers give more
+      const swipesOf = src => total(src.units) >= CAP[src.lvl - 1] && holds(src, halfOf(src, 2)) ? 2 : 1; // full towers give more
       for (const src of sources) { const h = halfOf(src, swipesOf(src)); for (const k of TYPES) u[k] += h[k]; time = Math.max(time, travelTime(s, roadBetween(s, src.id, tid), me, h)); }
       const risk = sources.reduce((x, src) => x + exposure(s, ai, src, halfOf(src, swipesOf(src)), tid), 0);
       const parts = sources.reduce((x, src) => x + swipesOf(src), 0);
@@ -233,16 +250,16 @@ function collect(s, ai, moves) {
     // defence: an incoming enemy squad would take this tower → pull help from a neighbour
     const th = threat(t.id);
     if (th.length && ai.d.defend !== false) {
-      const inc = emptyUnits(); let soon = Infinity;
-      for (const q of th) { const u = unitsOf(s, ai, q); for (const k of TYPES) inc[k] += u[k]; soon = Math.min(soon, eta(s, q)); }
+      const inc = emptyUnits(); let soon = Infinity, late = 0;
+      for (const q of th) { const u = unitsOf(s, ai, q); for (const k of TYPES) inc[k] += u[k]; soon = Math.min(soon, eta(s, q)); late = Math.max(late, eta(s, q)); }
       const fakeTower = { ...t, units: grown(t, soon) };
       if (predict(s, { ...ai, d: { ...ai.d, margin: 1 } }, inc, th[0].owner, fakeTower, 0, false) > 0) {
         for (const r of t.roads) {
           const o = s.towers[otherEnd(s.roads[r], t.id)];
-          if (o.owner === me && total(o.units) >= 4 && !threat(o.id).length) {
+          if (o.owner === me && total(o.units) >= 4 && holds(o, halfOf(o))) {
             const back = roadBetween(s, o.id, t.id);
-            // help that comes before the gate falls counts in full
-            if (travelTime(s, back, me, halfOf(o)) < soon + stormTime(t) + 1) moves.push({ score: 14 + total(t.units) * 0.1, acts: [['send', o.id, back]] });
+            // help that comes before the gate falls counts in full; a trickle falls only with its last squad
+            if (travelTime(s, back, me, halfOf(o)) < Math.max(soon + stormTime(t) + 1, late)) moves.push({ score: 14 + total(t.units) * 0.1, acts: [['send', o.id, back]] });
           }
         }
       }

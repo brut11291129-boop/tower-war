@@ -7,7 +7,7 @@ import { Post } from './post.js';
 import { Blizzard } from './blizzard.js';
 import { Sky } from './sky.js';
 import { WXLOOK, makeVolcano, makeCloud, makeMark, fireMat, sparkMat, stoneGeo, stoneMat } from './weatherfx.js';
-import { total, squadPos, upgradeCost, PRODUCES, CAP, bonusOf, fortRange, BOARD, sees, snowing, parched, bloodMoon, moonLeft, weatherLeft, bridgeIn, elfReach } from './core.js';
+import { total, squadPos, upgradeCost, PRODUCES, CAP, bonusOf, fortRange, BOARD, sees, snowing, parched, bloodMoon, moonLeft, bridgeIn, elfReach } from './core.js';
 import { TUNE } from './data/tuning.js';
 import { mulberry } from './ai.js';
 import { SFX } from './sfx.js';
@@ -16,7 +16,7 @@ const CX = BOARD.w / 2, CZ = BOARD.h / 2; // the board centre is the world origi
 export const W = (x, z, y = 0) => new THREE.Vector3(x - CX, y, z - CZ);
 const ICON = { war: '⚔', elf: '➶', dwarf: '⛨' };
 const FORM = [[0, 0], [-0.21, -0.2], [0.21, -0.2], [-0.11, -0.41], [0.11, -0.41]];
-const CAM = { elev: 55, fov: 30 };
+const CAM = { elev: 55, tall: 64, fov: 30 }; // tall: the camera looks steeper on an upright phone (aspect < 0.75)
 // [kit name, count on the biggest island, share placed alone (not in a grove), fir groves only / round only / any]
 const PROPS = [['SM_TreeRound', 12, 0.05, false], ['SM_TreeRound2', 10, 0.05, false], ['SM_TreeFir', 10, 0.05, true],
   ['SM_Bush', 10, 0.4], ['SM_Rock', 8, 0.6]];
@@ -219,7 +219,7 @@ export class View {
     this.bliz.resize(w, h); this.sky.resize(w, h);
     const cam = this.camera;
     cam.aspect = w / h; cam.updateProjectionMatrix();
-    const e = CAM.elev * Math.PI / 180, dir = new THREE.Vector3(0, Math.sin(e), Math.cos(e)), target = new THREE.Vector3(0, -0.2, 0.15);
+    const e = (w / h < 0.75 ? CAM.tall : CAM.elev) * Math.PI / 180, dir = new THREE.Vector3(0, Math.sin(e), Math.cos(e)), target = new THREE.Vector3(0, -0.2, 0.15);
     const { hw, hd } = this.isl, D = LOOK.island.depth, fx = hw + 0.05, fz = hd + 0.05, bx = hw - 0.75, bz = 0.75 - hd;
     const corners = [[-fx, 0, -fz], [fx, 0, -fz], [-fx, 0, fz], [fx, 0, fz], [-fx, -D, fz], [fx, -D, fz], [-bx, 2.4, bz], [bx, 2.4, bz]]
       .map(a => new THREE.Vector3(...a));
@@ -455,29 +455,25 @@ export class View {
   // badge under the field says what the weather does and, when it comes in waves, how long it lasts
   // M18–M21: the heat, the storm and the blood moon come and go the same way; one badge line per weather and the volcano
   weather(s, dt, time) {
-    const f = v => String(+v.toFixed(2)).replace('.', ','), sec = v => Math.max(1, Math.ceil(v)), lines = [];
+    // 2026-12-11 user: no countdowns on the badge, the weather must come as a bit of a surprise; it says only what is on now
+    const f = v => String(+v.toFixed(2)).replace('.', ','), lines = [];
     const on = snowing(s), hot = parched(s), moon = bloodMoon(s), vo = s.volcano, L = WXLOOK;
     if (s.weather === 'snow') {
-      const left = weatherLeft(s);
-      lines.push(['snow', on ? `❄ Метель · гномы ⛨ ×${f(TUNE.snowDwarf)} · стрелы ➶ ×${f(TUNE.snowElf)}` + (left < Infinity ? ` · ${Math.ceil(left)} с` : '')
-        : `☀ Ясно · метель через ${Math.ceil(left)} с`, on]);
+      lines.push(['snow', on ? `❄ Метель · гномы ⛨ ×${f(TUNE.snowDwarf)} · стрелы ➶ ×${f(TUNE.snowElf)}` : '☀ Ясно · жди метель', on]);
     } else if (s.weather === 'drought') {
-      const left = weatherLeft(s);
-      lines.push(['heat', hot ? `☀ Зной · гномы ⛨ удар ×${f(TUNE.heatDwarf)} · стрелы ➶ ×${f(TUNE.heatElf)}` + (left < Infinity ? ` · ${Math.ceil(left)} с` : '')
-        : `🌤 Прохлада · зной через ${Math.ceil(left)} с`, hot]);
+      lines.push(['heat', hot ? `☀ Зной · гномы ⛨ удар ×${f(TUNE.heatDwarf)} · стрелы ➶ ×${f(TUNE.heatElf)}` : '🌤 Прохлада · жди зной', hot]);
     } else if (s.weather === 'storm') {
       const c = s.cloud;
-      lines.push(['storm', c ? `⚡ Туча над отрядом · молния через ${sec(c.at - s.time)} с` : `⛈ Гроза · туча через ${sec(s.boltNext - s.time)} с`, true, !!c]);
+      lines.push(['storm', c ? '⚡ Туча над отрядом!' : '⛈ Гроза · молния бьёт по отрядам в пути', true, !!c]);
     }
-    let moonPre = 0; // the last 5 s before the blood moon: the badge pulses and the red begins to show
+    let moonPre = 0; // the last 5 s before the blood moon: the red begins to show on the field (the badge stays quiet)
     if (s.moon) {
       const left = moonLeft(s);
       if (!moon && left <= 5) moonPre = 1 - left / 5;
-      lines.push(['moon', moon ? `🌕 Кровавая луна · удар ×${f(TUNE.moonAtk)} · ${Math.ceil(left)} с` : `🌑 Кровавая луна через ${Math.ceil(left)} с`, moon, moonPre > 0]);
+      lines.push(['moon', moon ? `🌕 Кровавая луна · удар ×${f(TUNE.moonAtk)}` : '🌑 Ночь · жди кровавую луну', moon]);
     }
     if (vo) {
-      const left = vo.mark ? vo.mark.at - s.time : vo.next + TUNE.volcanoWarn - s.time;
-      lines.push(['volc', vo.mark ? `🌋 Извержение! Камни через ${sec(left)} с` : `🌋 Вулкан · извержение через ${sec(left)} с`, !!vo.mark, !!vo.mark]);
+      lines.push(['volc', vo.mark ? '🌋 Извержение! Уводи войска из меченых башен' : '🌋 Вулкан дремлет', !!vo.mark, !!vo.mark]);
     }
     // the war horn as the blood moon rises; the cicadas and the wind while the heat or the blizzard lasts (not on pause)
     if (moon && !this.moonUp) SFX.moon();

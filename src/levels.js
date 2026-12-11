@@ -3,6 +3,8 @@
 // Tower: o = owner (p player, e / e2 / e3 enemies, n neutral), type war|elf|forge|fort (watchtower), lvl 1..3, u = units (number of the
 // tower's own type, or an object like { war: 4, dwarf: 6 }). par = seconds for the time star.
 import { CAMPAIGN } from './data/campaign.js';
+import { START } from './data/tuning.js';
+import { BOARD } from './core.js';
 
 export const CHAPTERS = [
   { name: 'Глава 1. Первый поход', intro: 'Основы: свайп по дороге отправляет половину войск.' },
@@ -284,6 +286,65 @@ export const HAND = [
   },
 ];
 
-// The campaign (decision 55): ~50 maps a chapter, each a bit harder than the one before. tools/levelgen.mjs builds it
+// The campaign (decision 55; 15–35 maps a chapter since decision 74), each a bit harder than the one before. tools/levelgen.mjs builds it
 // into data/campaign.js from shapes plus the hand-made maps above (a chapter's first hand-made map stays its first).
-export const LEVELS = CAMPAIGN.length ? CAMPAIGN : HAND;
+export const LEVELS = (CAMPAIGN.length ? CAMPAIGN : HAND).map(prepare);
+
+// 2026-12-11 (decision 73, the user): every map is played the same way —
+// 1. it is stretched over the whole 9 x 16 board, so the field fills a phone held upright (a volcano keeps its
+//    column, the towers stay 2 cells clear of it);
+// 2. an equal start: each side keeps one tower (the player its biggest, every foe the one farthest from the player
+//    by road), warriors, level 1, START.units; the other towers they had stand neutral;
+// 3. strong neutrals: × START.neutralMul (at least START.neutralMin), and the START.bigShare biggest of them hold
+//    START.big[0]..[1] — a wall to grow and upgrade for, not to rush through.
+function prepare(L) {
+  let seed = [...L.id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 11);
+  const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  // garrison strength in HP: a dwarf stands for two (core.js UNIT)
+  const sum = u => (typeof u === 'number' ? u : Object.entries(u).reduce((a, [k, n]) => a + n * (k === 'dwarf' ? 2 : 1), 0));
+  const times = (u, k) => (typeof u === 'number' ? Math.round(u * k) : Object.fromEntries(Object.entries(u).map(([t, n]) => [t, Math.round(n * k)])));
+  const towers = L.towers.map(t => ({ ...t, base: sum(t.u ?? 0) }));
+
+  // 1. stretch
+  const B = START.box, vo = L.volcano && { ...L.volcano, x: Math.min(B.x[1] - 0.15, Math.max(B.x[0] + 0.15, L.volcano.x)) }; // on the narrower island
+  let [x0, x1] = B.x;
+  if (vo) { if (vo.x < BOARD.w / 2) x0 = Math.max(x0, vo.x + 2.1); else x1 = Math.min(x1, vo.x - 2.1); }
+  const span = (k, a, b) => {
+    const lo = Math.min(...towers.map(t => t[k])), hi = Math.max(...towers.map(t => t[k]));
+    for (const t of towers) t[k] = +(hi - lo < 0.5 ? (a + b) / 2 : a + (t[k] - lo) * (b - a) / (hi - lo)).toFixed(2);
+  };
+  span('x', x0, x1); span('z', B.z[0], B.z[1]);
+
+  // 2. equal start
+  const len = ([a, b]) => Math.hypot(towers[a].x - towers[b].x, towers[a].z - towers[b].z);
+  const dist = from => {
+    const d = towers.map(() => Infinity), done = new Set(); d[from] = 0;
+    for (;;) {
+      let c = -1; for (let i = 0; i < d.length; i++) if (!done.has(i) && d[i] < Infinity && (c < 0 || d[i] < d[c])) c = i;
+      if (c < 0) return d;
+      done.add(c);
+      for (const r of L.roads) if (r[0] === c || r[1] === c) { const o = r[0] === c ? r[1] : r[0]; d[o] = Math.min(d[o], d[c] + len(r)); }
+    }
+  };
+  const ids = o => towers.map((t, i) => i).filter(i => towers[i].o === o);
+  const me = ids('p').sort((a, b) => towers[b].base - towers[a].base)[0], dp = dist(me);
+  const keep = new Set([me]);
+  for (const o of new Set(towers.map(t => t.o))) {
+    if (o === 'p' || o === 'n') continue;
+    const war = t => !t.type || t.type === 'war';
+    keep.add(ids(o).sort((a, b) => (war(towers[b]) - war(towers[a])) || (dp[b] - dp[a]))[0]);
+  }
+  for (const [i, t] of towers.entries()) {
+    if (keep.has(i)) { t.u = START.units; t.lvl = 1; delete t.type; } else if (t.o !== 'n') t.o = 'n';
+  }
+
+  // 3. neutrals
+  const ns = towers.filter(t => t.o === 'n');
+  const big = new Set([...ns].sort((a, b) => b.base - a.base || rnd() - 0.5).slice(0, Math.max(1, Math.round(ns.length * START.bigShare))));
+  for (const t of ns) {
+    const want = big.has(t) ? START.big[0] + Math.round(rnd() * (START.big[1] - START.big[0])) : Math.max(START.neutralMin, Math.round(t.base * START.neutralMul));
+    t.u = times(t.u || 1, want / Math.max(1, t.base || 1));
+    if (sum(t.u) < want) t.u = typeof t.u === 'number' ? want : { ...t.u, [Object.keys(t.u)[0]]: t.u[Object.keys(t.u)[0]] + want - sum(t.u) };
+  }
+  return { ...L, ...(vo ? { volcano: vo } : {}), towers: towers.map(t => { const o = { ...t }; delete o.base; return o; }) };
+}

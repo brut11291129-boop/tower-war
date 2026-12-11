@@ -25,7 +25,7 @@ export function start(ctx) {
   const base = { stormEvery: 15, stormWarn: 2, stormHit: 0.5 };
   const gym = makeGym({
     id: 'M20', title: 'M20 · гроза', level: GYM, ai: true,
-    knobs: ['stormEvery', 'stormWarn', 'stormHit', 'stormBig', 'aiStorm'],
+    knobs: ['stormEvery', 'stormJitter', 'stormWarn', 'stormHit', 'stormBig', 'aiStorm'],
     presets: {
       Digit1: { name: 'A — случайный отряд', v: { ...base, stormBig: 0 } },
       Digit2: { name: 'B — самый большой отряд', v: { ...base, stormBig: 1 } },

@@ -52,7 +52,7 @@ function firstOpenLevel() {
   const i = LEVELS.findIndex((l, k) => unlocked(k) && !save.stars[l.id]);
   return i < 0 ? LEVELS.length - 1 : i;
 }
-// ~50 maps a chapter: chapter tabs on top, the chapter's maps as small numbered tiles; opens on the current map
+// 15–35 maps a chapter: chapter tabs on top, the chapter's maps as small numbered tiles; opens on the current map
 let levelsCh = null;
 const node = (tag, cls, html = '') => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; return e; };
 function renderLevels(c = levelsCh ?? LEVELS[firstOpenLevel()].ch) {

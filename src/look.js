@@ -18,9 +18,9 @@ export const LOOK = {
   visR: 2.2, visEdge: 0.65, squadR: 1.0, dawn: 1.4, // visibility radius (cells), soft edge, squad light, dawn seconds
   spill: 0x8a5a2e, spillR: 0.9, // window light on the ground around foreign towers in the dusk (not the player's gold)
   // island slab: sized to the level's towers plus a margin, between min and max half-sizes (cells); the max is the
-  // whole 9 x 16 board (core.js BOARD) plus a thin rim
-  island: { hw: 4.75, hd: 8.35, minHw: 3.0, minHd: 4.4, margin: 1.6, r: 0.9, depth: 1.0 },
-  rect: { x0: -7, z0: -10, w: 14, h: 20, px: 16 }, // world area covered by the visibility mask
+  // phone-shaped (decision 73): 8.8 x 20 cells, so an upright phone is filled top to bottom (levels.js START.box)
+  island: { hw: 4.4, hd: 10, minHw: 3.0, minHd: 4.4, margin: 1.6, r: 0.9, depth: 1.0 },
+  rect: { x0: -7, z0: -11, w: 14, h: 22, px: 16 }, // world area covered by the visibility mask
   roadW: 0.42,
   bg: 0x1e2a48, // behind the table
   // M15: a night map: a deeper, darker dusk (the light radii come from TUNE.nightTower / nightSquad)
